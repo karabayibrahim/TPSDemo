@@ -59,14 +59,16 @@ public class HumanoidSlopeFootIK : MonoBehaviour
         if (layerIndex != 0 || !Initialize()) return;
         EvaluationCount++;
         float dt = Mathf.Max(Time.deltaTime, 0.001f);
-        bool grounded = motor == null || (motor.IsGrounded && motor.VerticalSpeed <= 0.1f);
+        bool planting = motor == null || !motor.IsDodging ||
+            (motor.Stance == CityThirdPersonController.DodgeState.Recovering && motor.RecoveryProgress > 0.65f);
+        bool grounded = motor == null || (motor.IsGrounded && planting && motor.VerticalSpeed <= 0.1f);
         Vector3 animatedLeft = animator.GetIKPosition(AvatarIKGoal.LeftFoot);
         Vector3 animatedRight = animator.GetIKPosition(AvatarIKGoal.RightFoot);
         Quaternion rotationLeft = animator.GetIKRotation(AvatarIKGoal.LeftFoot);
         Quaternion rotationRight = animator.GetIKRotation(AvatarIKGoal.RightFoot);
         float scale = Mathf.Abs(transform.lossyScale.y);
-        Solve(ref left, animatedLeft, rotationLeft, Mathf.Max(minimumSoleHeight, animator.leftFeetBottomHeight * scale), grounded, dt);
-        Solve(ref right, animatedRight, rotationRight, Mathf.Max(minimumSoleHeight, animator.rightFeetBottomHeight * scale), grounded, dt);
+        Solve(ref left, animatedLeft, rotationLeft, Mathf.Max(minimumSoleHeight, animator.leftFeetBottomHeight * scale) + 0.018f, grounded, dt);
+        Solve(ref right, animatedRight, rotationRight, Mathf.Max(minimumSoleHeight, animator.rightFeetBottomHeight * scale) + 0.018f, grounded, dt);
         LeftFootSupported = left.supported; RightFootSupported = right.supported;
         float desiredPelvis = 0f;
         if (grounded)
@@ -96,9 +98,11 @@ public class HumanoidSlopeFootIK : MonoBehaviour
             nearest = hit.distance; surface = hit; found = true;
         }
         foot.supported = found;
-        float lift = animated.y - (transform.position.y + sole);
+        // Measure swing relative to the surface under this foot, including curbs.
+        float lift = found ? animated.y - (surface.point.y + sole) : animated.y - (transform.position.y + sole);
         float swing = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.08f, 0.25f, lift));
         float targetWeight = found && grounded ? weight * (1f - swing) : 0f;
+        if (found && animated.y < surface.point.y + sole) targetWeight = grounded ? weight : 0f;
         float response = 1f - Mathf.Exp(-footResponse * dt);
         foot.weight = Mathf.Lerp(foot.weight, targetWeight, response);
         Vector3 target = animated; Quaternion targetRotation = rotation;
@@ -115,7 +119,9 @@ public class HumanoidSlopeFootIK : MonoBehaviour
         else
         {
             // XZ follows the animation, so swinging legs are never pinned behind the body.
-            foot.position = new Vector3(target.x, Mathf.Lerp(foot.position.y, target.y, response), target.z);
+            float height = Mathf.Lerp(foot.position.y, target.y, response);
+            if (found && target.y > animated.y) height = Mathf.Max(height, target.y);
+            foot.position = new Vector3(target.x, height, target.z);
             foot.rotation = Quaternion.Slerp(foot.rotation, targetRotation, response);
         }
     }

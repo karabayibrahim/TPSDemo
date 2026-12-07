@@ -15,6 +15,10 @@ public class CityThirdPersonCamera : MonoBehaviour
     public float collisionRadius = 0.22f;
     public LayerMask collisionLayers = ~0;
     public bool lockCursor = true;
+    public float shoulderOffset = 0.45f;
+    public float aimDistance = 2.5f;
+    private CityThirdPersonController motor;
+    private CityPlayerCombat combat;
     private float yaw, pitch = 17f, currentDistance, distanceVelocity;
     private Vector3 pivot, pivotVelocity;
     private bool initialized;
@@ -34,7 +38,7 @@ public class CityThirdPersonCamera : MonoBehaviour
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
         }
         Mouse mouse = Mouse.current;
-        if (mouse != null && mouse.rightButton.wasPressedThisFrame && lockCursor) CaptureCursor();
+        if (mouse != null && (mouse.rightButton.wasPressedThisFrame || mouse.leftButton.wasPressedThisFrame) && lockCursor) CaptureCursor();
         if (Cursor.lockState == CursorLockMode.Locked || (mouse != null && mouse.rightButton.isPressed))
         {
             if (mouse != null)
@@ -58,6 +62,8 @@ public class CityThirdPersonCamera : MonoBehaviour
     {
         if (target == null) return;
         yaw = target.eulerAngles.y; pitch = 17f;
+        motor = target.GetComponent<CityThirdPersonController>();
+        combat = target.GetComponent<CityPlayerCombat>();
         pivot = target.position + Vector3.up * pivotHeight;
         currentDistance = distance; initialized = true;
         UpdateView(0.02f);
@@ -65,11 +71,21 @@ public class CityThirdPersonCamera : MonoBehaviour
 
     private void UpdateView(float deltaTime)
     {
-        pivot = Vector3.SmoothDamp(pivot, target.position + Vector3.up * pivotHeight, ref pivotVelocity, followSmoothTime, Mathf.Infinity, Mathf.Max(deltaTime, 0.001f));
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
+        float height = Mathf.Lerp(pivotHeight, 0.6f, motor != null ? motor.PoseBlend : 0f);
+        Vector3 desiredPivot = target.position + Vector3.up * height;
+        Vector3 shoulder = rotation * Vector3.right * shoulderOffset;
+        // Resolve lateral shoulder movement as well as the boom to avoid seeing through walls.
+        float sideDistance = shoulder.magnitude;
+        int sideCount = Physics.SphereCastNonAlloc(desiredPivot, collisionRadius, shoulder.normalized, hits, sideDistance, collisionLayers, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < sideCount; i++)
+            if (hits[i].collider != null && !hits[i].transform.IsChildOf(target)) sideDistance = Mathf.Min(sideDistance, Mathf.Max(0f, hits[i].distance - 0.05f));
+        desiredPivot += shoulder.normalized * sideDistance;
+        pivot = Vector3.SmoothDamp(pivot, desiredPivot, ref pivotVelocity, followSmoothTime, Mathf.Infinity, Mathf.Max(deltaTime, 0.001f));
         Vector3 direction = rotation * Vector3.back;
-        float permitted = distance;
-        int count = Physics.SphereCastNonAlloc(pivot, collisionRadius, direction, hits, distance, collisionLayers, QueryTriggerInteraction.Ignore);
+        float permitted = motor != null && motor.IsDodging ? Mathf.Max(3.8f, distance) :
+            combat != null && combat.IsAiming ? Mathf.Min(aimDistance, distance) : distance;
+        int count = Physics.SphereCastNonAlloc(pivot, collisionRadius, direction, hits, permitted, collisionLayers, QueryTriggerInteraction.Ignore);
         for (int i = 0; i < count; i++)
         {
             if (hits[i].collider == null || hits[i].transform.IsChildOf(target)) continue;
